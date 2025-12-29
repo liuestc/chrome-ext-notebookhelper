@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Parser Verification</title>
+</head>
+<body>
+    <!-- Mock Container from User -->
+    <div class="my-projects-container">
+        <project-button class="project-button">
+            <mat-card class="mat-mdc-card mdc-card project-button-card blue-background">
+                <button class="mat-ripple primary-action-button" aria-labelledby="project-edd193c6-44c8-47b5-91ee-48e58b515fff-title project-edd193c6-44c8-47b5-91ee-48e58b515fff-emoji"></button>
+                <div class="project-button-box">
+                    <div class="project-button-box-icon" id="project-edd193c6-44c8-47b5-91ee-48e58b515fff-emoji">📔</div>
+                    <project-action-button>
+                        <button class="mdc-button mat-mdc-button-base mat-mdc-menu-trigger project-button-more mat-mdc-button mat-unthemed">
+                            <mat-icon class="mat-icon notranslate project-button-more-icon google-symbols mat-icon-no-color">more_vert</mat-icon>
+                        </button>
+                    </project-action-button>
+                </div>
+                <div>
+                    <span class="project-button-title" id="project-edd193c6-44c8-47b5-91ee-48e58b515fff-title"> LLM 学习 </span>
+                </div>
+                <div class="project-button-subtitle" id="project-edd193c6-44c8-47b5-91ee-48e58b515fff-subtitle">
+                    <span class="project-button-subtitle-part" title="Thu Dec 04 2025 16:11:38 GMT+0800">2025年12月4日</span>
+                </div>
+            </mat-card>
+        </project-button>
+    </div>
+
+    <div id="result" style="margin-top: 20px; padding: 10px; border: 1px solid #ccc; white-space: pre;"></div>
+
+    <script>
+        function scrapeNotebooksFromPage() {
+            const notebooks = [];
+            const container = document.querySelector('.my-projects-container') || document;
+            const titleElements = container.querySelectorAll('.project-button-title');
+            
+            titleElements.forEach(el => {
+                const elementId = el.getAttribute('id');
+                const title = el.innerText.trim();
+                
+                if (elementId && elementId.startsWith('project-') && elementId.endsWith('-title')) {
+                    const id = elementId.replace('project-', '').replace('-title', '');
+                    if (id && title) {
+                        if (!notebooks.find(n => n.id === id)) {
+                            notebooks.push({ id, title });
+                        }
+                    }
+                }
+            });
+            
+            return { notebooks };
+        }
+
+        // Run Test
+        const result = scrapeNotebooksFromPage();
+        document.getElementById('result').textContent = JSON.stringify(result, null, 2);
+    </script>
+</body>
+</html>
