@@ -2,122 +2,127 @@
 <html>
 <head>
   <meta charset="UTF-8">
-  <title>NotebookLM Saver</title>
   <style>
     body {
       width: 320px;
-      padding: 15px;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
-      background-color: #f9f9f9;
-      color: #333;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      margin: 0;
+      padding: 20px;
+      background-color: #fff;
     }
-    h1 {
+
+    h2 {
+      margin: 0 0 20px 0;
       font-size: 18px;
-      margin-top: 0;
-      margin-bottom: 15px;
+      font-weight: 600;
       color: #202124;
-      display: flex;
-      align-items: center;
-      gap: 8px;
     }
-    .status {
-      padding: 10px;
-      border-radius: 6px;
-      background: #e8f0fe;
-      color: #1967d2;
-      font-size: 13px;
-      margin-bottom: 15px;
-      display: none;
+
+    .form-group {
+      margin-bottom: 16px;
     }
-    .status.error {
-      background: #fce8e6;
-      color: #c5221f;
-    }
-    .status.success {
-      background: #e6f4ea;
-      color: #137333;
-    }
-    .btn-group {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    button {
-      background-color: #1a73e8;
-      color: white;
-      border: none;
-      padding: 10px 16px;
-      border-radius: 4px;
+
+    select {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #dadce0;
+      border-radius: 8px;
       font-size: 14px;
-      cursor: pointer;
-      transition: background-color 0.2s;
+      color: #3c4043;
+      background-color: #fff;
+      appearance: none;
+      background-image: url("data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22292.4%22%20height%3D%22292.4%22%3E%3Cpath%20fill%3D%22%23202124%22%20d%3D%22M287%2069.4a17.6%2017.6%200%200%200-13-5.4H18.4c-5%200-9.3%201.8-12.9%205.4A17.6%2017.6%200%200%200%200%2082.2c0%205%201.8%209.3%205.4%2012.9l128%20127.9c3.6%203.6%207.8%205.4%2012.8%205.4s9.2-1.8%2012.8-5.4L287%2095c3.5-3.5%205.4-7.8%205.4-12.8%200-5-1.9-9.2-5.5-12.8z%22%2F%3E%3C%2Fsvg%3E");
+      background-repeat: no-repeat;
+      background-position: right 12px top 50%;
+      background-size: 10px auto;
+      outline: none;
+    }
+
+    select:focus {
+      border-color: #1a73e8;
+    }
+
+    .btn {
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 8px;
+      width: 100%;
+      padding: 10px 0;
+      border-radius: 8px;
+      font-size: 14px;
       font-weight: 500;
+      cursor: pointer;
+      border: none;
+      transition: background-color 0.2s;
     }
-    button:hover {
-      background-color: #1557b0;
+
+    .btn-primary {
+      background-color: #1f1f1f;
+      color: #fff;
+      margin-bottom: 12px;
     }
-    button:disabled {
-      background-color: #dadce0;
-      color: #80868b;
-      cursor: default;
+
+    .btn-primary:hover {
+      background-color: #000;
     }
-    button.secondary {
-      background-color: white;
-      color: #1a73e8;
-      border: 1px solid #dadce0;
+    
+    .btn-primary:disabled {
+      background-color: #9aa0a6;
+      cursor: not-allowed;
     }
-    button.secondary:hover {
+
+    .btn-secondary {
       background-color: #f1f3f4;
+      color: #1f1f1f;
     }
-    .footer {
-      margin-top: 15px;
-      font-size: 11px;
-      color: #5f6368;
-      text-align: center;
+
+    .btn-secondary:hover {
+      background-color: #e8eaed;
     }
+
+    .status {
+      margin-top: 12px;
+      padding: 8px;
+      border-radius: 4px;
+      font-size: 12px;
+      display: none;
+    }
+    .status.info { background: #e8f0fe; color: #1967d2; }
+    .status.success { background: #e6f4ea; color: #137333; }
+    .status.error { background: #fce8e6; color: #c5221f; }
+
+    /* Loading Spinner */
+    .spinner {
+      border: 2px solid #f3f3f3;
+      border-top: 2px solid #3498db;
+      border-radius: 50%;
+      width: 12px;
+      height: 12px;
+      animation: spin 1s linear infinite;
+      display: inline-block;
+      margin-right: 8px;
+    }
+    @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
   </style>
 </head>
 <body>
-  <h1>NotebookLM Saver</h1>
+  <h2>导入到 NotebookLM</h2>
+
+  <div class="form-group">
+    <select id="notebook-select">
+      <option value="" disabled selected>正在加载笔记本...</option>
+    </select>
+  </div>
+
+  <button id="btn-add" class="btn btn-primary" disabled>
+    添加到笔记本
+  </button>
+
+  <button id="btn-create" class="btn btn-secondary">
+    + 创建新笔记本
+  </button>
   
-  <div id="status" class="status">Ready</div>
-
-  <div class="btn-group">
-    <button id="btn-copy">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-      </svg>
-      Copy to Clipboard
-    </button>
-    <button id="btn-download" class="secondary">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-        <polyline points="7 10 12 15 17 10"></polyline>
-        <line x1="12" y1="15" x2="12" y2="3"></line>
-      </svg>
-      Download Markdown
-    </button>
-    
-    <div style="border-top: 1px solid #eee; margin: 5px 0;"></div>
-    
-    <button id="btn-notebooks" class="secondary" style="background-color: #f8f9fa; color: #5f6368;">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
-        <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
-      </svg>
-      Load Notebooks (Beta)
-    </button>
-    <div id="notebook-list" style="font-size: 12px; color: #666; padding: 5px; display:none;"></div>
-  </div>
-
-  <div class="footer">
-    Extracts content directly from current tab
-  </div>
+  <div id="status" class="status"></div>
 
   <script src="popup.js"></script>
 </body>

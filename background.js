@@ -1,3 +1,6 @@
+// Global variable to track our "Session Tab"
+let activeSessionTabId = null;
+
 // Create context menu on installation
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
@@ -12,7 +15,6 @@ chrome.runtime.onInstalled.addListener(() => {
 // Handle context menu clicks
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === "save-to-notebooklm") {
-    // Inject script and trigger parse
     chrome.scripting.executeScript({
       target: {tabId: tab.id},
       files: ['lib/Readability.js', 'content.js']
@@ -21,22 +23,8 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
         console.error("Script injection failed: " + chrome.runtime.lastError.message);
         return;
       }
-      
-      // Send message to content script
       chrome.tabs.sendMessage(tab.id, {action: "parse"}, (response) => {
         if (response && response.success) {
-          // Since we are in the background script, we can't easily write to clipboard directly 
-          // without an offscreen document or focusing the window.
-          // However, we can open the popup or show a notification.
-          // BETTER APPROACH for Context Menu:
-          // Send the data back to the content script to copy it to clipboard there!
-          // The content script runs in the page context and can write to clipboard if focused (usually).
-          
-          // Let's update content.js to handle a "copy" action or just handle the copy there.
-          // Actually, 'clipboardWrite' permission allows background to write? 
-          // No, usually needs a document.
-          
-          // Let's ask content script to copy.
           chrome.tabs.sendMessage(tab.id, {
             action: "copyToClipboard", 
             data: formatMarkdown(response.data, tab.url)
@@ -59,200 +47,10 @@ function formatMarkdown(article, url) {
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === "fetchNotebooks") {
     fetchNotebooks()
-      .then(notebooks => sendResponse({success: true, data: notebooks}))
+      .then(result => sendResponse(result))
       .catch(err => sendResponse({success: false, error: err.message}));
     return true; // Async response
   }
-});
-
-async function fetchNotebooks() {
-  try {
-    console.log("Starting Tab-Based Fetch...");
-
-    // 1. Find existing Dashboard tab (Strict Matching)
-    // We want the main list page, NOT a specific notebook page (which has no list).
-    let tabs = await chrome.tabs.query({url: "https://notebooklm.google.com/*"});
-    let tab;
-    let created = false;
-
-    // Filter for dashboard tabs (URL does NOT contain "/notebook/")
-    const dashboardTab = tabs.find(t => !t.url.includes("/notebook/"));
-
-    if (dashboardTab) {
-      tab = dashboardTab;
-      console.log("Found existing Dashboard tab:", tab.id);
-    } else {
-      console.log("No Dashboard tab found (only notebook pages or none). Creating new background tab...");
-      // Create a new tab specifically for the dashboard
-      tab = await chrome.tabs.create({url: "https://notebooklm.google.com/", active: false});
-      created = true;
-      
-      // Wait for tab to load
-      await new Promise((resolve) => {
-        chrome.tabs.onUpdated.addListener(function listener(tabId, info) {
-          if (tabId === tab.id && info.status === 'complete') {
-            chrome.tabs.onUpdated.removeListener(listener);
-            resolve();
-          }
-        });
-      });
-    }
-
-    // 2. Wait for tab to be ready and check URL
-    console.log("Waiting for tab to be ready...");
-    
-    // If we created it, we already waited. If we found it, it might be loading.
-    // Let's double check the URL before injecting.
-    
-    // Re-query the tab to get the latest status/URL
-    let updatedTab = await chrome.tabs.get(tab.id);
-    console.log(`Target Tab ID: ${updatedTab.id}`);
-    console.log(`Target Tab URL: ${updatedTab.url}`);
-    console.log(`Target Tab Status: ${updatedTab.status}`);
-    console.log(`Target Tab Discarded: ${updatedTab.discarded}`);
-
-    // Handle Discarded/Unloaded Tabs (Memory Saver)
-    if (updatedTab.discarded || updatedTab.status === 'unloaded') {
-      console.log("Tab is unloaded. Reloading...");
-      await chrome.tabs.reload(updatedTab.id);
-      
-      // Wait for reload to complete
-      await new Promise((resolve) => {
-        chrome.tabs.onUpdated.addListener(function listener(tabId, info) {
-          if (tabId === updatedTab.id && info.status === 'complete') {
-            chrome.tabs.onUpdated.removeListener(listener);
-            resolve();
-          }
-        });
-      });
-      
-      // Get the tab again after reload
-      updatedTab = await chrome.tabs.get(updatedTab.id);
-    }
-
-    // Check if we are on the right domain (Dashboard)
-    // We allow redirect to /notebook/ ONLY IF it's the only notebook and Google auto-redirects (rare but possible),
-    // BUT usually we want the list. If we are on a specific notebook page here, scraping will fail.
-    // So we should enforce NOT being on a notebook page if we expect a list.
-    // However, if the user only has ONE notebook, does Google redirect? Maybe. 
-    // Let's stick to the plan: We want the list.
-    
-    if (updatedTab.url.includes("/notebook/")) {
-        console.warn("Warning: Target tab is a specific notebook page. Scraping list might fail if list is not present.");
-        // If we created this tab and it redirected to a notebook, maybe we can't get the list?
-        // Or maybe the list is hidden?
-        // For now, let's proceed but log it.
-    }
-
-    if (!updatedTab.url.includes("notebooklm.google.com")) {
-      console.error("URL Mismatch! Current URL:", updatedTab.url);
-      if (updatedTab.url.includes("accounts.google.com") || updatedTab.url.includes("Sign in")) {
-         throw new Error("Redirected to Login Page. Please log in to NotebookLM in a new tab first.");
-      }
-      throw new Error(`Cannot inject script. URL is not notebooklm.google.com (Got: ${updatedTab.url})`);
-    }
-
-    // 3. Inject script to scrape data
-    console.log("Injecting scraper into tab:", tab.id);
-    const results = await chrome.scripting.executeScript({
-      target: {tabId: tab.id},
-      func: scrapeNotebooksFromPage
-    });
-
-    // 3. Cleanup (if we created the tab, close it)
-    if (created) {
-      chrome.tabs.remove(tab.id);
-    }
-
-    if (!results || !results[0] || !results[0].result) {
-      throw new Error("Failed to execute script in tab.");
-    }
-
-    const data = results[0].result;
-    console.log("Scraped data:", data);
-
-    if (data.needsLogin) {
-      throw new Error("Please log in to NotebookLM first.");
-    }
-
-    return { 
-      connected: true, 
-      message: `Connected! Found ${data.notebooks.length} notebooks.`,
-      notebooks: data.notebooks 
-    };
-
-  } catch (error) {
-    console.error("Tab Fetch error:", error);
-    throw error;
-  }
-}
-
-// This function runs INSIDE the NotebookLM page
-async function scrapeNotebooksFromPage() {
-  // Helper to wait for elements
-  const waitFor = async (selector, timeout = 10000) => {
-    const start = Date.now();
-    while (Date.now() - start < timeout) {
-      if (document.querySelector(selector)) return true;
-      await new Promise(r => setTimeout(r, 500));
-    }
-    return false;
-  };
-
-  // Check for login screen immediately
-  if (document.body.innerText.includes("Sign in") || document.title.includes("Sign in")) {
-    return { needsLogin: true };
-  }
-
-  // Wait for the container or titles to appear (SPA rendering)
-  // We wait up to 10 seconds for '.project-button-title'
-  const found = await waitFor('.project-button-title');
-  
-  if (!found) {
-      // Debug: Return some info about what we see
-      return { 
-          needsLogin: false, 
-          notebooks: [], 
-          title: document.title,
-          debug: "Timeout waiting for .project-button-title. Body length: " + document.body.innerHTML.length
-      };
-  }
-
-  const notebooks = [];
-  
-  // Strategy: Find all elements that look like notebook titles
-  // Based on user provided HTML: <span class="project-button-title" id="project-<UUID>-title"> Title </span>
-  // User specified parent: .my-projects-container
-  
-  const container = document.querySelector('.my-projects-container') || document;
-  const titleElements = container.querySelectorAll('.project-button-title');
-  
-  titleElements.forEach(el => {
-    const elementId = el.getAttribute('id'); // e.g. project-edd193c6-44c8-47b5-91ee-48e58b515fff-title
-    const title = el.innerText.trim();
-    
-    if (elementId && elementId.startsWith('project-') && elementId.endsWith('-title')) {
-      // Extract UUID: remove 'project-' prefix and '-title' suffix
-      const id = elementId.replace('project-', '').replace('-title', '');
-      
-      if (id && title) {
-         // Avoid duplicates
-        if (!notebooks.find(n => n.id === id)) {
-          notebooks.push({ id, title });
-        }
-      }
-    }
-  });
-  
-  return { 
-    needsLogin: false, 
-    notebooks: notebooks,
-    title: document.title
-  };
-}
-
-// Handle Save to Notebook
-chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === "saveToNotebook") {
     saveToNotebook(request.notebookId, request.content)
       .then(result => sendResponse(result))
@@ -261,69 +59,300 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 });
 
+// --- Session Management Helpers ---
+
+async function waitForTabLoad(tabId) {
+  return new Promise((resolve) => {
+    chrome.tabs.get(tabId, (tab) => {
+        if (tab.status === 'complete') {
+            resolve();
+        } else {
+            chrome.tabs.onUpdated.addListener(function listener(tid, info) {
+                if (tid === tabId && info.status === 'complete') {
+                    chrome.tabs.onUpdated.removeListener(listener);
+                    resolve();
+                }
+            });
+        }
+    });
+  });
+}
+
+async function waitForUrl(tabId, urlPart, timeout = 10000) {
+    const start = Date.now();
+    while (Date.now() - start < timeout) {
+        try {
+            const tab = await chrome.tabs.get(tabId);
+            if (tab.url.includes(urlPart)) return true;
+        } catch(e) { return false; }
+        await new Promise(r => setTimeout(r, 500));
+    }
+    return false;
+}
+
+async function ensureDashboardTab() {
+  // 1. Check if existing session is valid
+  if (activeSessionTabId) {
+    try {
+      const tab = await chrome.tabs.get(activeSessionTabId);
+      if (tab.url.includes("notebooklm.google.com")) {
+        if (tab.discarded || tab.status === 'unloaded') {
+            console.log("Session tab unloaded, reloading...");
+            await chrome.tabs.reload(activeSessionTabId);
+            await waitForTabLoad(activeSessionTabId);
+        }
+        return activeSessionTabId;
+      }
+    } catch (e) {
+      console.log("Session tab lost, finding new one...");
+      activeSessionTabId = null;
+    }
+  }
+
+  // 2. Find existing Dashboard tab (Strict Matching)
+  let tabs = await chrome.tabs.query({url: "https://notebooklm.google.com/*"});
+  const dashboardTab = tabs.find(t => !t.url.includes("/notebook/"));
+
+  if (dashboardTab) {
+    activeSessionTabId = dashboardTab.id;
+    console.log("Found existing Dashboard tab:", activeSessionTabId);
+  } else {
+    // 3. Create new tab
+    console.log("Creating new background tab...");
+    const tab = await chrome.tabs.create({url: "https://notebooklm.google.com/", active: false});
+    activeSessionTabId = tab.id;
+    await waitForTabLoad(activeSessionTabId);
+  }
+  
+  return activeSessionTabId;
+}
+
+// --- Main Functions ---
+
+async function fetchNotebooks() {
+  try {
+    console.log("Starting Session-Based Fetch...");
+    const tabId = await ensureDashboardTab();
+    
+    // Ensure we are on the dashboard
+    const tab = await chrome.tabs.get(tabId);
+    if (tab.url.includes("/notebook/")) {
+        console.log("Tab is in a notebook, navigating back to dashboard...");
+        await chrome.tabs.update(tabId, {url: "https://notebooklm.google.com/"});
+        await waitForTabLoad(tabId);
+    }
+
+    // Inject scraper
+    console.log("Injecting scraper...");
+    const results = await chrome.scripting.executeScript({
+      target: {tabId: tabId},
+      func: scrapeNotebooksFromPage
+    });
+
+    if (!results || !results[0] || !results[0].result) {
+      throw new Error("Script injection failed or returned no data");
+    }
+
+    const data = results[0].result;
+    console.log("Scraper Result:", data);
+    if (data.debug) console.log("Scraper Debug Log:\n", data.debug);
+    
+    // NOTE: We DO NOT close the tab anymore. We keep it for the session.
+    
+    if (data.needsLogin) {
+       throw new Error("Please log in to NotebookLM in the opened tab.");
+    }
+
+    return { success: true, data: data };
+
+  } catch (error) {
+    console.error("Fetch error:", error);
+    return { success: false, error: error.message };
+  }
+}
+
 async function saveToNotebook(notebookId, content) {
   try {
-    const targetUrl = `https://notebooklm.google.com/notebook/${notebookId}`;
-    console.log(`Navigating to notebook: ${targetUrl}`);
-
-    // 1. Open/Find the notebook tab
-    let tab = await chrome.tabs.create({url: targetUrl, active: false});
+    console.log(`Starting Save to ${notebookId} using Session Tab...`);
+    const tabId = await ensureDashboardTab();
     
-    // Wait for load
-    await new Promise((resolve) => {
-        chrome.tabs.onUpdated.addListener(function listener(tabId, info) {
-          if (tabId === tab.id && info.status === 'complete') {
-            chrome.tabs.onUpdated.removeListener(listener);
-            resolve();
-          }
+    // 1. Check if we are already in the target notebook
+    let tab = await chrome.tabs.get(tabId);
+    
+    // We want to be in .../notebook/notebookId
+    if (!tab.url.includes(notebookId)) {
+        console.log("Not in target notebook. Navigating...");
+        
+        // If we are not on dashboard, go there first
+        if (tab.url.includes("/notebook/") && !tab.url.includes(notebookId)) {
+             await chrome.tabs.update(tabId, {url: "https://notebooklm.google.com/"});
+             await waitForTabLoad(tabId);
+        }
+        
+        // Now we should be on dashboard. Find and click the notebook.
+        // Inject navigation script
+        await chrome.scripting.executeScript({
+            target: {tabId: tabId},
+            func: (id) => {
+                const titleId = `project-${id}-title`;
+                const titleEl = document.getElementById(titleId);
+                if (!titleEl) throw new Error(`Notebook ${id} not found on dashboard`);
+                
+                // Find the clickable card/button
+                // Structure: <project-button> <mat-card> <button class="primary-action-button">
+                const card = titleEl.closest('mat-card');
+                if (!card) throw new Error("Could not find card for notebook");
+                
+                const btn = card.querySelector('.primary-action-button');
+                if (!btn) throw new Error("Could not find click target for notebook");
+                
+                btn.click();
+            },
+            args: [notebookId]
         });
-    });
-    
-    // Wait a bit more for app initialization
-    await new Promise(r => setTimeout(r, 3000));
+        
+        // Wait for navigation to complete
+        console.log("Waiting for navigation to notebook...");
+        const arrived = await waitForUrl(tabId, notebookId);
+        if (!arrived) throw new Error("Navigation timeout: Did not arrive at notebook URL");
+        
+        // Wait a bit for the notebook app to initialize
+        await new Promise(r => setTimeout(r, 3000));
+    } else {
+        console.log("Already in target notebook.");
+    }
 
-    // 2. Inject Automator
-    console.log("Injecting automator...");
-    const results = await chrome.scripting.executeScript({
-      target: {tabId: tab.id},
+    // 2. Inject Automation Script
+    await chrome.scripting.executeScript({
+      target: {tabId: tabId},
       files: ['automator.js']
     });
 
-    // 3. Run Automation
-    console.log("Running automation logic...");
-    // We need to pass the content to the function, but executeScript 'func' args are limited.
-    // Better to inject the function code directly or use 'args'.
-    
+    // 3. Execute Automation
+    console.log("Executing automation...");
     const automationResult = await chrome.scripting.executeScript({
-        target: {tabId: tab.id},
-        func: (content) => {
-            // This calls the function defined in automator.js (which we just injected)
-            // Note: executeScript isolates contexts. 
-            // If we injected automator.js as a file, it ran in the isolated world.
-            // If we run this func, it also runs in the isolated world.
-            // So they should see each other IF they are in the same world.
-            // However, 'automator.js' defined functions globally in that context.
-            return window.automateSave(content); 
-        },
-        args: [content]
+      target: {tabId: tabId},
+      func: (text) => window.automateSave(text),
+      args: [content]
     });
-    
-    // Since we defined automateSave as a top-level function in automator.js, 
-    // we need to make sure it's attached to window or accessible.
-    // Let's modify automator.js to attach to window to be safe, 
-    // OR just include the code in the injection.
-    
-    // Actually, 'files' injection executes the code. 
-    // Let's ensure automator.js attaches to window.
-    
+
     if (automationResult && automationResult[0] && automationResult[0].result) {
-        return automationResult[0].result;
+       return automationResult[0].result;
     } else {
-        throw new Error("Automation script returned no result.");
+       throw new Error("Automation script returned no result");
     }
 
   } catch (error) {
     console.error("Save error:", error);
     throw error;
+  }
+}
+
+// This function runs INSIDE the NotebookLM page
+async function scrapeNotebooksFromPage() {
+  const logs = [];
+  const log = (msg) => logs.push(`[Scraper] ${msg}`);
+
+  // Helper to wait for elements
+  const waitFor = async (selector, timeout = 10000) => {
+    log(`Waiting for ${selector}...`);
+    const start = Date.now();
+    while (Date.now() - start < timeout) {
+      if (document.querySelector(selector)) {
+          log(`Found ${selector}!`);
+          return true;
+      }
+      await new Promise(r => setTimeout(r, 500));
+    }
+    log(`Timeout waiting for ${selector}`);
+    return false;
+  };
+
+  // Helper to simulate a full click sequence
+  const simulateClick = (element) => {
+      const opts = { bubbles: true, cancelable: true, view: window };
+      element.dispatchEvent(new MouseEvent('mousedown', opts));
+      element.dispatchEvent(new MouseEvent('mouseup', opts));
+      element.dispatchEvent(new MouseEvent('click', opts));
+  };
+
+  try {
+      // 1. Initial Wait
+      log("Starting... waiting 2s for hydration");
+      await new Promise(r => setTimeout(r, 2000));
+
+      // Check for login
+      if (document.body.innerText.includes("Sign in") || document.title.includes("Sign in")) {
+        log("Login screen detected");
+        return { needsLogin: true, logs };
+      }
+
+      // Switch to "My Notebooks" tab
+      const toggleGroup = document.querySelector('mat-button-toggle-group[name="projectSection"]');
+      log(`Toggle group found: ${!!toggleGroup}`);
+      
+      if (toggleGroup) {
+          const toggles = toggleGroup.querySelectorAll('mat-button-toggle button');
+          log(`Found ${toggles.length} toggle buttons`);
+          
+          if (toggles.length >= 2) {
+              const myNotebooksBtn = toggles[1];
+              const isChecked = myNotebooksBtn.getAttribute('aria-checked') === 'true';
+              log(`'My Notebooks' checked status: ${isChecked}`);
+              
+              if (!isChecked) {
+                  log("Clicking 'My Notebooks'...");
+                  simulateClick(myNotebooksBtn);
+                  await new Promise(r => setTimeout(r, 2000)); 
+              }
+          }
+      }
+
+      // Wait for titles
+      const found = await waitFor('.project-button-title');
+      
+      if (!found) {
+          const bodyText = document.body.innerText.substring(0, 500);
+          const htmlLen = document.body.innerHTML.length;
+          log(`Failed to find titles. HTML Len: ${htmlLen}, Preview: ${bodyText}`);
+          return { 
+              needsLogin: false, 
+              notebooks: [], 
+              title: document.title,
+              debug: logs.join('\n')
+          };
+      }
+
+      const notebooks = [];
+      const titleElements = document.querySelectorAll('.project-button-title');
+      log(`Found ${titleElements.length} title elements`);
+      
+      titleElements.forEach(titleEl => {
+          const elementId = titleEl.getAttribute('id');
+          const title = titleEl.innerText.trim();
+          log(`Checking element: id=${elementId}, title=${title}`);
+          
+          if (elementId && elementId.startsWith('project-') && elementId.endsWith('-title')) {
+              const id = elementId.replace('project-', '').replace('-title', '');
+              if (id && title) {
+                  if (!notebooks.find(n => n.id === id)) {
+                      notebooks.push({ id, title });
+                  }
+              }
+          }
+      });
+      
+      log(`Extracted ${notebooks.length} unique notebooks`);
+      
+      return { 
+        needsLogin: false, 
+        notebooks: notebooks,
+        title: document.title,
+        debug: logs.join('\n')
+      };
+
+  } catch (e) {
+      log(`Error: ${e.message}`);
+      return { notebooks: [], debug: logs.join('\n'), error: e.message };
   }
 }

@@ -83,22 +83,48 @@ async function automateSave(content) {
     textarea.value = content;
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
     textarea.dispatchEvent(new Event('change', { bubbles: true }));
-    console.log("Entered text");
-    await sleep(500);
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true }));
+    textarea.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+    textarea.blur(); // Trigger validation on blur
+    
+    console.log("Entered text and triggered events");
+    await sleep(2000); // Increased wait time
 
     // 5. Click Insert / Add
-    // User provided: button[type="submit"]
-    let insertBtn = await waitForElement('button[type="submit"]');
+    // Scope to the open dialog to avoid other buttons on the page
+    const dialog = document.querySelector('mat-dialog-container');
+    if (!dialog) throw new Error("Could not find dialog container (mat-dialog-container)");
+
+    // Find the primary submit button inside the dialog
+    // User HTML shows: <button ... color="primary" type="submit" ...>
+    let insertBtn = dialog.querySelector('button[type="submit"][color="primary"]');
     
-    // Sometimes the button is disabled until input is recognized
-    if (insertBtn && insertBtn.disabled) {
-        console.log("Button disabled, trying to trigger input again...");
-        textarea.value = content + " "; // Force change
-        textarea.dispatchEvent(new Event('input', { bubbles: true }));
-        await sleep(500);
+    if (!insertBtn) {
+        // Fallback: Find by text "插入" or "Insert" inside the dialog
+        const labels = Array.from(dialog.querySelectorAll('.mdc-button__label'));
+        const targetLabel = labels.find(l => l.innerText.includes('插入') || l.innerText.includes('Insert'));
+        if (targetLabel) {
+            insertBtn = targetLabel.closest('button');
+        }
     }
     
-    if (!insertBtn) throw new Error("Could not find 'Insert' button (type='submit')");
+    if (!insertBtn) throw new Error("Could not find 'Insert' button inside dialog");
+
+    // Poll for button to be enabled (up to 5 seconds)
+    console.log("Waiting for Insert button to be enabled...");
+    let retries = 10;
+    while (insertBtn.disabled && retries > 0) {
+        console.log(`Button still disabled. Retries left: ${retries}`);
+        // Trigger input again just in case
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+        await sleep(500);
+        retries--;
+    }
+    
+    if (insertBtn.disabled) {
+        console.warn("Button still reports disabled, but trying to click anyway...");
+    }
+    
     insertBtn.click();
     console.log("Clicked Insert");
     
