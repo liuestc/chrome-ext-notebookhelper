@@ -17,6 +17,33 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         throw new Error("Readability failed to parse article");
       }
 
+      // Convert HTML content to Markdown using Turndown
+      // We check if TurndownService is available (injected via background.js)
+      if (typeof TurndownService === 'undefined') {
+          throw new Error("Turndown library not loaded");
+      }
+
+      const turndownService = new TurndownService({
+          headingStyle: 'atx',
+          codeBlockStyle: 'fenced'
+      });
+      
+      // Configure Turndown to keep images
+      turndownService.addRule('images', {
+          filter: 'img',
+          replacement: function (content, node) {
+              const alt = node.alt || '';
+              const src = node.getAttribute('src') || '';
+              return src ? `![${alt}](${src})` : '';
+          }
+      });
+
+      // Convert the full HTML content, not just textContent
+      const markdownContent = turndownService.turndown(article.content);
+
+      // We attach the markdown to the article object
+      article.markdown = markdownContent;
+
       sendResponse({success: true, data: article});
     } catch (e) {
       console.error("NotebookLM Saver Error:", e);
